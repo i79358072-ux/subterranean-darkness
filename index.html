@@ -1,0 +1,288 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Тьма под Землей: 3D Хоррор от Первого Лица</title>
+    <style>
+        :root {
+            --neon-green: #00ff66;
+            --blood-red: #ff0033;
+        }
+
+        body, html {
+            margin: 0;
+            padding: 0;
+            width: 100%;
+            height: 100%;
+            overflow: hidden;
+            background-color: #000;
+            font-family: 'Courier New', Courier, monospace;
+            user-select: none;
+        }
+
+        /* 3D Холст */
+        #canvas3d {
+            width: 100%;
+            height: 100%;
+            display: block;
+        }
+
+        /* Эффект камеры ночного видения поверх 3D сцены */
+        #camera-overlay {
+            position: absolute;
+            top: 0; left: 0; width: 100%; height: 100%;
+            pointer-events: none;
+            z-index: 10;
+            background: 
+                radial-gradient(circle, transparent 30%, rgba(0,10,2,0.6) 80%, rgba(0,0,0,0.95) 100%),
+                linear-gradient(rgba(18, 16, 16, 0) 50%, rgba(0, 40, 10, 0.25) 50%);
+            background-size: 100% 100%, 100% 4px;
+            opacity: 0.85;
+        }
+
+        /* Стилизация интерфейса поверх экрана */
+        #ui-layer {
+            position: absolute;
+            top: 20px;
+            left: 20px;
+            z-index: 20;
+            color: var(--neon-green);
+            text-shadow: 0 0 5px var(--neon-green);
+            pointer-events: none;
+        }
+
+        .hud-text {
+            font-size: 14px;
+            margin-bottom: 5px;
+            letter-spacing: 2px;
+            font-weight: bold;
+        }
+
+        #crosshair {
+            position: absolute;
+            top: 50%; left: 50%;
+            width: 6px; height: 6px;
+            background-color: var(--neon-green);
+            border-radius: 50%;
+            transform: translate(-50%, -50%);
+            z-index: 20;
+            opacity: 0.5;
+            pointer-events: none;
+            box-shadow: 0 0 8px var(--neon-green);
+        }
+
+        /* Инструкция на старте */
+        #instructions {
+            position: absolute;
+            top: 0; left: 0; width: 100%; height: 100%;
+            background-color: rgba(0, 5, 2, 0.95);
+            display: flex;
+            flex-direction: column;
+            justify-content: center;
+            align-items: center;
+            z-index: 100;
+            color: var(--neon-green);
+            text-align: center;
+            cursor: pointer;
+            border: 4px solid var(--neon-green);
+            box-sizing: border-box;
+        }
+
+        #instructions h1 { font-size: 28px; margin-bottom: 20px; text-transform: uppercase; }
+        #instructions p { font-size: 18px; line-height: 1.6; max-width: 600px; }
+
+        /* Экран смерти */
+        #death-screen {
+            position: absolute;
+            top: 0; left: 0; width: 100%; height: 100%;
+            background-color: #0a0101;
+            display: none;
+            flex-direction: column;
+            justify-content: center;
+            align-items: center;
+            z-index: 200;
+            color: var(--blood-red);
+            text-shadow: 0 0 10px var(--blood-red);
+        }
+        #death-screen h1 { font-size: 40px; margin-bottom: 20px; }
+        #death-screen button {
+            background: transparent;
+            color: var(--blood-red);
+            border: 2px solid var(--blood-red);
+            padding: 15px 30px;
+            font-family: inherit;
+            font-size: 18px;
+            cursor: pointer;
+            font-weight: bold;
+            transition: all 0.3s;
+        }
+        #death-screen button:hover {
+            background: var(--blood-red);
+            color: #fff;
+            box-shadow: 0 0 20px var(--blood-red);
+        }
+    </style>
+    <!-- Подключаем Three.js для 3D графики -->
+    <script src="https://cloudflare.com"></script>
+</head>
+<body>
+
+    <div id="camera-overlay"></div>
+    <div id="crosshair"></div>
+
+    <div id="ui-layer">
+        <div class="hud-text">● РЕЖИМ: ЗАПИСЬ ОТ ПЕРВОГО ЛИЦА [REC]</div>
+        <div class="hud-text" id="battery-ui">БАТАРЕЯ ФОНАРЯ: 100%</div>
+        <div class="hud-text" id="status-ui">СТАТУС: ИССЛЕДОВАНИЕ ШАХТЫ</div>
+    </div>
+
+    <div id="instructions">
+        <h1>Тьма под Землей: 3D</h1>
+        <p>Вы очнулись в заброшенном коллекторе глубоко под землей.<br><br>
+        <b>Управление:</b><br>
+        Мышь — Осмотреться по сторонам<br>
+        W, A, S, D — Перемещение<br><br>
+        Тварь где-то рядом. Она реагирует на движения. Найдите выход.<br><br>
+        [ КЛИКНИТЕ МЫШКОЙ ДЛЯ НАЧАЛА ИГРЫ ]</p>
+    </div>
+
+    <div id="death-screen">
+        <h1>СИГНАЛ ПОТЕРЯН</h1>
+        <p style="margin-bottom: 30px;">Существо настигло вас во тьме.</p>
+        <button onclick="window.location.reload()">ПЕРЕЗАГРУЗИТЬ КАМЕРУ</button>
+    </div>
+
+    <canvas id="canvas3d"></canvas>
+
+<script>
+    // Настройки сцены
+    const canvas = document.getElementById('canvas3d');
+    const instructions = document.getElementById('instructions');
+    const deathScreen = document.getElementById('death-screen');
+    const batteryUi = document.getElementById('battery-ui');
+    const statusUi = document.getElementById('status-ui');
+
+    let scene, camera, renderer;
+    let flashlight, ambientLight;
+    let moveForward = false, moveBackward = false, moveLeft = false, moveRight = false;
+    let prevTime = performance.now();
+    const velocity = new THREE.Vector3();
+    const direction = new THREE.Vector3();
+    
+    // Игровые параметры
+    let isDead = false;
+    let battery = 100;
+    let monster;
+    let monsterSpeed = 0.04;
+    let walls = [];
+    const mapSize = 20; // Размер лабиринта
+
+    // Инициализация мыши (Pointer Lock API)
+    let isLocked = false;
+    instructions.addEventListener('click', () => {
+        canvas.requestPointerLock();
+    });
+
+    document.addEventListener('pointerlockchange', () => {
+        if (document.pointerLockElement === canvas) {
+            instructions.style.display = 'none';
+            isLocked = true;
+            initAudio();
+        } else {
+            if(!isDead) instructions.style.display = 'flex';
+            isLocked = false;
+        }
+    });
+
+    // Аудио движок (Web Audio API)
+    let audioCtx, synthGain;
+    function initAudio() {
+        if (!audioCtx) {
+            audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+            synthGain = audioCtx.createGain();
+            synthGain.gain.setValueAtTime(0.05, audioCtx.currentTime);
+            synthGain.connect(audioCtx.destination);
+            // Запуск жуткого эмбиента
+            setInterval(playHorrorDrone, 3000);
+        }
+    }
+
+    function playHorrorDrone() {
+        if (isDead || !isLocked) return;
+        let osc = audioCtx.createOscillator();
+        osc.type = 'sawtooth';
+        osc.frequency.setValueAtTime(40 + Math.random() * 10, audioCtx.currentTime);
+        
+        let lowpass = audioCtx.createBiquadFilter();
+        lowpass.type = 'lowpass';
+        lowpass.frequency.setValueAtTime(150, audioCtx.currentTime);
+
+        osc.connect(lowpass);
+        lowpass.connect(synthGain);
+        osc.start();
+        osc.stop(audioCtx.currentTime + 2.5);
+    }
+
+    function playScream() {
+        if(!audioCtx) return;
+        let osc = audioCtx.createOscillator();
+        osc.type = 'sawtooth';
+        osc.frequency.setValueAtTime(200, audioCtx.currentTime);
+        osc.frequency.linearRampToValueAtTime(50, audioCtx.currentTime + 1.5);
+        osc.connect(audioCtx.destination);
+        osc.start(); osc.stop(audioCtx.currentTime + 1.5);
+    }
+
+    // Инициализация 3D Графики
+    function init3D() {
+        scene = new THREE.Scene();
+        // Настраиваем густой темно-зеленый туман для эффекта ПНВ
+        scene.fog = new THREE.FogExp2(0x001103, 0.15);
+
+        camera = new THREE.PerspectiveCamera(75, window.innerWidth / window.innerHeight, 0.1, 1000);
+        camera.position.y = 1.6; // Высота глаз человека
+
+        renderer = new THREE.WebGLRenderer({ canvas: canvas, antialias: true });
+        renderer.setSize(window.innerWidth, window.innerHeight);
+        renderer.setClearColor(0x000501, 1);
+
+        // Освещение
+        ambientLight = new THREE.AmbientLight(0x002205); // Тусклый зеленый свет вокруг
+        scene.add(ambientLight);
+
+        flashlight = new THREE.SpotLight(0x99ffaa, 3, 15, Math.PI / 5, 0.5, 1);
+        scene.add(flashlight);
+        scene.add(flashlight.target);
+
+        buildMap();
+        spawnMonster();
+
+        // Слушатели управления
+        document.addEventListener('keydown', onKeyDown);
+        document.addEventListener('keyup', onKeyUp);
+        document.addEventListener('mousemove', onMouseMove);
+        window.addEventListener('resize', onWindowResize);
+
+        animate();
+    }
+
+    // Генерация страшных коридоров
+    function buildMap() {
+        const wallGeo = new THREE.BoxGeometry(2, 4, 2);
+        // Создаем стилизованную текстуру «сетки помех» на стенах
+        const wallMat = new THREE.MeshLambertMaterial({ color: 0x0a2d14, wireframe: false });
+
+        const floorGeo = new THREE.PlaneGeometry(60, 60);
+        const floorMat = new THREE.MeshLambertMaterial({ color: 0x020f05 });
+        const floor = new THREE.Mesh(floorGeo, floorMat);
+        floor.rotation.x = -Math.PI / 2;
+        scene.add(floor);
+
+        // Строим лабиринт случайных колонн-стен
+        for (let x = -mapSize; x < mapSize; x += 2) {
+            for (let z = -mapSize; z < mapSize; z += 2) {
+                // Границы карты или случайные внутренние стены
+                if (x === -mapSize || x === mapSize - 2 || z === -mapSize || z === mapSize - 2 || (Math.random() < 0.15 && (Math.abs(x) > 4 || Math.abs(z) > 4))) {
+                    const wall = new THREE.Mesh(wallGeo, wallMat);
+                    wall.position.set(x, 2, z);
